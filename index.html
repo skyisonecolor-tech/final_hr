@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-n0okBWKZn4+O+BFIil5If8RXCA+iuN6uN8h+18Uz2N0='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9aPFIrsbjPylxXLWR/KlVDxR096ZbxBDa/QSs69uyfk='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>인사 배치 · 발령 유인물</title>
@@ -556,6 +556,19 @@ body{display:flex;flex-direction:column}
 .outg-table select{max-width:150px}
 .outg .warn-t{color:var(--warn)}
 .pop .oid-meta{font-size:11px;color:var(--muted);white-space:nowrap}
+
+/* 관내내신 대기(가집계) / 발령 / 미발령 */
+.pl td .pre,.legend .pre{display:inline-block;font-size:.78em;font-weight:600;color:#8a6410;background:#fff2cf;border-radius:3px;padding:0 3px;margin-right:3px;line-height:1.35;vertical-align:1px}
+.chip.wait{background:#fffaf0;box-shadow:inset 0 0 0 1px #e2b64f;border-radius:3px}
+.chip.issued{box-shadow:inset 0 0 0 1px #6fb38a;background:#eef8f1}
+.in-seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex:none}
+.in-seg button{border:0;background:#fff;padding:2px 7px;font-size:12px;cursor:pointer;color:var(--muted)}
+.in-seg button+button{border-left:1px solid var(--line)}
+.in-seg button.st-wait.on{background:#fff2cf;color:#8a6410;font-weight:700}
+.in-seg button.st-ok.on{background:#e3f4e8;color:#23733f;font-weight:700}
+.in-seg button.st-no.on{background:#eceef1;color:#555;font-weight:700;text-decoration:line-through}
+.pop-person.st-wait .nm{color:#8a6410}
+.pop-bulk{margin:4px 0 6px}
 </style>
 </head>
 <body>
@@ -1287,7 +1300,7 @@ async function downloadRosterTemplate(kind){
 /* ── 작업 결과 전체 (점검 이상없음일 때) ── */
 function namesText(col, cv){
   const out = [];
-  if(col.kind==='roster') for(const p of cv.list) if(!p.struck) out.push(p.name + (p.cho ? '(초)' : ''));
+  if(col.kind==='roster') for(const p of cv.list) if(!p.struck && !(cv.waitSet && cv.waitSet.has(p))) out.push(p.name + (p.cho ? '(초)' : ''));
   if(cv.add) for(const en of cv.add){ const t = entryTag(col, en); out.push(en.name + (t ? `(${t})` : '')); }
   return out.join(', ');
 }
@@ -1349,9 +1362,9 @@ function buildResultSheets(){
     const r = state.rosters[kind]; if(!r) continue;
     for(const p of r.people){
       const sj = resolveSubject(p.subjRaw, p.target), sc = resolveSchool(p.schoolRaw);
-      const st = p.deleted ? '삭제' : p.struck ? '미발령' : '발령';
+      const st = p.deleted ? '삭제' : p.struck ? '미발령' : (kind==='in' && sj && inStatus(p, sj)==='wait') ? '대기' : '발령';
       let dest = '';
-      if(kind==='in' && sj && !p.deleted && !p.struck) dest = placedAt(p, sj) || '(배치 전)';
+      if(kind==='in' && sj && !p.deleted && !p.struck) dest = placedAt(p, sj) || (p.issued ? '(배치 없이 발령)' : '(배치 전)');
       if(kind==='out' && p.appoint) dest = appointText(p.appoint);
       pa.push([kind==='in'?'관내내신':'관외(청간)전출', p.subjRaw, sj || '(연결 안 됨)', sc || p.schoolRaw, p.name, p.kind||'', st, dest, ...(p.hopes||['','','']).slice(0,3), [p.cho?'초빙예정':'', p.to?'TO감':''].filter(Boolean).join(', ')]);
     }
@@ -2063,6 +2076,22 @@ function calc(subj, school){
   const res = calcRaw(subj, school);
   CALC_CACHE.set(key, res); return res;
 }
+/* 관내내신 상태: 대기(발령 전 — 가집계에만) / 발령(다른 학교에 배치되었거나 직접 발령) / 미발령(줄긋기) */
+const IN_ST_LABEL = {wait:'대기', ok:'발령', no:'미발령', del:'삭제'};
+function inStatus(p, sj){ if(p.deleted) return 'del'; if(p.struck) return 'no'; if(p.issued || placedAt(p, sj)) return 'ok'; return 'wait'; }
+function lossTotalCell(cls, c){
+  const td = h('td',{class:cls});
+  if(c.pre>c.loss) td.append(h('span',{class:'pre', title:`가집계 ${c.pre} = 결원 ${c.loss} + 관내내신 대기 ${c.pre-c.loss}`, text:`가${c.pre}`}));
+  td.append(String(blankIfZero(c.loss))); return td;
+}
+function inSeg(p, sj, at, done){
+  const st = inStatus(p, sj);
+  const b = (key, text, tip, fn)=>h('button',{type:'button', class:'st-'+key+(st===key?' on':''), title:tip, text, onclick:e=>{ e.stopPropagation(); fn(); done(); }});
+  return h('span',{class:'in-seg', role:'group', 'aria-label':`${p.name} 상태`},
+    b('wait','대기','발령 전 — 가집계에만 넣고 결원에는 넣지 않습니다', ()=>{ p.struck=false; p.issued=false; if(at && unplace(p, sj)) toast(`${p.name}: 대기로 바꿔 ${at} 배치를 취소했습니다.`); }),
+    b('ok','발령', at ? `${at}에 배치되어 자동으로 발령입니다` : '다른 학교 배치 없이 발령(교육청·타 교과 등) — 결원에 넣습니다', ()=>{ p.struck=false; if(!at) p.issued=true; }),
+    b('no','미발령','줄긋기 — 결원·가집계에서 모두 뺍니다', ()=>{ p.struck=true; p.issued=false; afterStatusChange(p, sj); }));
+}
 function calcRaw(subj, school){
   const ch = val(state.data.prevChange, school, subj), tp = val(state.data.prevTemp, school, subj);
   const r = rosterIndex().map.get(subj+'|'+school) || {in:[], out:[]};
@@ -2073,7 +2102,9 @@ function calcRaw(subj, school){
     let cv;
     if(col.kind==='roster'){
       const list = r[col.k], add = getEntries(subj, school, col.k);
-      cv = {n: list.filter(p=>!p.struck).length + add.length, all: list.length + add.length, list, add};
+      const waitSet = col.k==='in' ? new Set(list.filter(p=>inStatus(p, subj)==='wait')) : null;
+      const wait = waitSet ? waitSet.size : 0;
+      cv = {n: list.filter(p=>!p.struck).length - wait + add.length, all: list.length + add.length, wait, waitSet, list, add};
     } else if(col.kind==='names'){
       const add = getEntries(subj, school, col.k);
       cv = {n: add.length, all: add.length, add};
@@ -2083,13 +2114,13 @@ function calcRaw(subj, school){
     cols[col.k] = cv;
     if(isLossCol(col)) loss += cv.n; else gain += cv.n;
   }
-  return {inc, temp, cols, loss, gain, diff: loss-gain};
+  return {inc, temp, cols, loss, gain, diff: loss-gain, pre: loss + ((cols.in && cols.in.wait) || 0)};
 }
-function zeroAcc(){ const cols = {}; for(const c of ALL_COLS) cols[c.k] = {n:0, all:0, un:0}; return {inc:0, temp:0, cols, loss:0, gain:0, diff:0}; }
+function zeroAcc(){ const cols = {}; for(const c of ALL_COLS) cols[c.k] = {n:0, all:0, un:0, wait:0}; return {inc:0, temp:0, cols, loss:0, gain:0, diff:0, pre:0}; }
 function addCalc(acc, c){
   acc.inc += c.inc; acc.temp += c.temp;
-  for(const k in acc.cols){ acc.cols[k].n += c.cols[k].n; acc.cols[k].all += c.cols[k].all; acc.cols[k].un += c.cols[k].un||0; }
-  acc.loss += c.loss; acc.gain += c.gain; acc.diff += c.diff; return acc;
+  for(const k in acc.cols){ acc.cols[k].n += c.cols[k].n; acc.cols[k].all += c.cols[k].all; acc.cols[k].un += c.cols[k].un||0; acc.cols[k].wait += c.cols[k].wait||0; }
+  acc.pre += c.pre||c.loss; acc.loss += c.loss; acc.gain += c.gain; acc.diff += c.diff; return acc;
 }
 function rowIsEmpty(c){ return !c.inc && !c.temp && !c.loss && !c.gain && ALL_COLS.every(x=>!c.cols[x.k].all); }
 
@@ -2218,7 +2249,7 @@ function renderMainSide(){
     h('span',{class:'k',text:'결원 계'}), h('span',{class:'v',text:fmtNum(acc.loss)}),
     h('span',{class:'k',text:'충원 계'}), h('span',{class:'v',text:fmtNum(acc.gain)}),
     h('span',{class:'k',text:'차이 (결원−충원)'}), h('span',{class:'v big', style: acc.diff>0?'color:#9a6b00':acc.diff<0?'color:var(--neg)':'color:var(--ok)', text:fmtNum(acc.diff)}),
-    h('span',{class:'k',text:'관내내신'}), h('span',{class:'v',text:`${acc.cols.in.n}명`+(acc.cols.in.all>acc.cols.in.n?` (미발령 ${acc.cols.in.all-acc.cols.in.n})`:'')}),
+    h('span',{class:'k',text:'관내내신'}), h('span',{class:'v',text:`발령 ${acc.cols.in.n}명`+(acc.cols.in.wait?` · 대기 ${acc.cols.in.wait}`:'')+(acc.cols.in.all>acc.cols.in.n+acc.cols.in.wait?` · 미발령 ${acc.cols.in.all-acc.cols.in.n-acc.cols.in.wait}`:'')}),
     h('span',{class:'k',text:'관외전출'}), h('span',{class:'v',text:`${acc.cols.out.n}명`+(acc.cols.out.all>acc.cols.out.n?` (미발령 ${acc.cols.out.all-acc.cols.out.n})`:'')}))));
   if(state.incoming){
     // 선택한 교과의 우리 지역 발령자 배치 현황
@@ -2288,6 +2319,7 @@ function renderMainContent(){
     h('div',{class:'legend'},
       h('span',{text:'칸을 누르면 입력·수정'}),
       h('span',null,'명부 이름 클릭 = 미발령 ', h('span',{class:'s',text:'줄긋기'})),
+      h('span',null,h('span',{class:'pre',text:'가N'}),' 관내내신 대기 포함 가집계'),
       h('span',null,h('i',{style:'background:#f3d77a'}),'미충원(+)'),
       h('span',null,h('i',{style:'background:#9fd3ae'}),'완료(0)'),
       h('span',null,h('i',{style:'background:#f0a8a2'}),'초과(−)'))));
@@ -2381,7 +2413,7 @@ function dataRow(label, sj, school, c, brk){
   tr.append(h('td',{class:'calc'+(c.inc<0?' neg':''), text:blankIfZero(c.inc)}));
   tr.append(h('td',{class:'calc', text:blankIfZero(c.temp)}));
   for(const col of LOSS_COLS) tr.append(entCell(sj, school, col, c.cols[col.k]));
-  tr.append(h('td',{class:'total loss-end'+(c.loss<0?' neg':''), text:blankIfZero(c.loss)}));
+  tr.append(lossTotalCell('total loss-end'+(c.loss<0?' neg':''), c));
   for(const col of GAIN_COLS) tr.append(entCell(sj, school, col, c.cols[col.k]));
   tr.append(h('td',{class:'total', text:blankIfZero(c.gain)}));
   tr.append(diffCell(c.diff));
@@ -2393,13 +2425,13 @@ function sumRow(label, a, cls){
   tr.append(h('td',{class:a.inc<0?'neg':null, text:blankIfZero(a.inc)}));
   tr.append(h('td',{text:blankIfZero(a.temp)}));
   const sc = (cv, col)=>{
-    const td = h('td',null, cv.n||cv.all ? String(cv.n) : '');
-    if(col.kind==='roster' && cv.all>cv.n) td.append(h('span',{class:'of', text:'/'+cv.all}));
+    const td = h('td',null, cv.wait ? h('span',{class:'pre', title:`가집계 ${cv.n+cv.wait} = 발령 ${cv.n} + 대기 ${cv.wait}`, text:`가${cv.n+cv.wait}`}) : null, cv.n||cv.all ? String(cv.n) : '');
+    if(col.kind==='roster' && cv.all>cv.n+(cv.wait||0)) td.append(h('span',{class:'of', text:'/'+cv.all}));
     if(col.kind==='count' && cv.un) td.append(h('span',{class:'of', text:`(미${cv.un})`}));
     return td;
   };
   for(const col of LOSS_COLS) tr.append(sc(a.cols[col.k], col));
-  tr.append(h('td',{class:'loss-end', text:blankIfZero(a.loss)}));
+  tr.append(lossTotalCell('loss-end', a));
   for(const col of GAIN_COLS) tr.append(sc(a.cols[col.k], col));
   tr.append(h('td',{text:blankIfZero(a.gain)}));
   tr.append(diffCell(a.diff));
@@ -2424,8 +2456,9 @@ function entCell(sj, school, col, cv){
   } else {
     const names = [];
     if(cv.all){
+      if(cv.wait) td.append(h('span',{class:'pre', title:`가집계 ${cv.n+cv.wait}명 = 발령 ${cv.n} + 대기 ${cv.wait} (대기는 아직 결원에 넣지 않음)`, text:`가${cv.n+cv.wait}`}));
       const nEl = h('span',{class:'n', text:String(cv.n)});
-      if(cv.all>cv.n) nEl.append(h('span',{class:'of', text:'/'+cv.all}));
+      if(cv.all>cv.n+(cv.wait||0)) nEl.append(h('span',{class:'of', text:'/'+cv.all}));
       td.append(nEl);
     }
     let shown = 0;
@@ -2434,7 +2467,8 @@ function entCell(sj, school, col, cv){
         names.push(p.name + (p.cho?'(초)':'') + (p.struck?' [미발령]':''));
         if(shown>=MAX_CHIPS) continue; shown++;
         const at = col.k==='in' ? placedAt(p, sj) : null;
-        td.append(h('span',{class:'chip'+(col.k==='out'?' out':'')+(p.struck?' struck':'')+(at?' placed':''), title:(at?`배치: ${at}\n`:'')+personTip(p, col.k),
+        const ist = col.k==='in' ? inStatus(p, sj) : '';
+        td.append(h('span',{class:'chip'+(col.k==='out'?' out':'')+(p.struck?' struck':'')+(at?' placed':'')+(ist==='wait'?' wait':'')+(ist==='ok'&&!at?' issued':''), title:(ist?`[${IN_ST_LABEL[ist]}] `:'')+(at?`배치: ${at}\n`:'')+personTip(p, col.k),
           onclick:e=>{ e.stopPropagation(); p.struck = !p.struck; afterStatusChange(p, sj); commit(); }},
           maskName(p.name), p.cho ? h('span',{class:'t', text:'(초)'}) : null));
       }
@@ -2561,15 +2595,21 @@ function renderPop(focusAdd){
     if(col.kind==='roster'){
       const r = rosterIndex().map.get(sj+'|'+school) || {in:[], out:[]};
       const list = r[k];
-      body.append(h('div',{class:'pop-sec', text:`명부 ${list.length}명 · 체크를 끄면 미발령(줄긋기)`}));
+      if(k==='in'){
+        const cnt = {ok:0, wait:0, no:0, del:0}; for(const p of list) cnt[inStatus(p, sj)]++;
+        body.append(h('div',{class:'pop-sec', text:`명부 ${list.length}명 · 발령 ${cnt.ok} · 대기 ${cnt.wait} · 미발령 ${cnt.no}`}));
+        if(list.length) body.append(h('div',{class:'pop-empty', text:'다른 학교에 배치하면 자동으로 「발령」이 되어 결원에 들어갑니다. 배치 전에는 「대기」로 가집계에만 잡힙니다. 배치 없이 나가면 「발령」, 남게 되면 「미발령」을 누르세요.'}));
+        if(cnt.wait) body.append(h('div',{class:'pop-bulk'}, h('button',{type:'button', class:'btn sm', text:`대기 ${cnt.wait}명 모두 미발령`, title:'배치를 마친 뒤 남은 대기자를 한꺼번에 줄긋기', onclick:()=>{ for(const p of list) if(inStatus(p, sj)==='wait') p.struck = true; afterEdit(false); }})));
+      } else body.append(h('div',{class:'pop-sec', text:`명부 ${list.length}명 · 체크를 끄면 미발령(줄긋기)`}));
       if(!list.length) body.append(h('div',{class:'pop-empty', text:'이 학교·교과의 명부 인원이 없습니다.'}));
       if(k==='in' && list.length) body.append(h('div',{class:'pop-empty', text:'지망 학교를 누르면 그 학교 충원 「관내내신」에 이름이 들어갑니다. 다시 누르면 취소, 다른 학교를 누르면 옮겨집니다.'}));
       for(const p of list){
         const cb = h('input',{type:'checkbox', 'aria-label':`${p.name} 발령`}); cb.checked = !p.struck;
         cb.addEventListener('change', ()=>{ p.struck = !cb.checked; afterStatusChange(p, sj); afterEdit(false); });
         const at = k==='in' ? placedAt(p, sj) : null;
-        body.append(h('div',{class:'pop-person'+(p.struck?' struck':''), title:personTip(p, k)},
-          h('label',{class:'pp-main'}, cb, h('span',{class:'nm'}, p.name, p.cho ? '(초)' : '')),
+        body.append(h('div',{class:'pop-person'+(p.struck?' struck':'')+(k==='in'?' st-'+inStatus(p, sj):''), title:personTip(p, k)},
+          h('label',{class:'pp-main'}, k==='in' ? null : cb, h('span',{class:'nm'}, p.name, p.cho ? '(초)' : '')),
+          k==='in' ? inSeg(p, sj, at, ()=>afterEdit(false)) : null,
           h('span',{class:'meta', text: k==='in' ? (p.kind||'') : [p.kind, p.hopes && p.hopes[0] ? '1희망 '+p.hopes[0] : ''].filter(Boolean).join(' · ')}),
           h('button',{type:'button', class:'del', text:'삭제', title:'이 사람을 명부에서 뺍니다 (아래에서 되돌릴 수 있음)',
             onclick:()=>{ p.deleted = true; afterStatusChange(p, sj); afterEdit(false); toast(`${p.name}을(를) 삭제했습니다. 팝업의 「삭제한 사람」에서 되돌릴 수 있습니다.`); }})));
@@ -3153,7 +3193,7 @@ function nameChecks(){
   const idx = rosterIndex();
   for(const sj of state.subjects){
     const roster = new Map();
-    for(const s of state.schools){ const r = idx.map.get(sj+'|'+s.name); if(r) for(const p of r.in) if(!p.struck) roster.set(p.name, s.name); }
+    for(const s of state.schools){ const r = idx.map.get(sj+'|'+s.name); if(r) for(const p of r.in) if(!p.struck && !p.issued) roster.set(p.name, s.name); }
     for(const s of state.schools) for(const en of getEntries(sj, s.name, 'in')) roster.set(en.name, s.name);
     const placed = new Map();
     for(const s of state.schools) for(const en of getEntries(sj, s.name, 'gLocal')){
@@ -3769,7 +3809,8 @@ async function handleRoster(kind, file){
         const keep = new Set(old.people.filter(x=>x.struck).map(key));
         const gone = new Set(old.people.filter(x=>x.deleted).map(key));
         const ap = new Map(old.people.filter(x=>x.appoint).map(x=>[key(x), x.appoint]));
-        for(const x of p.people){ if(keep.has(key(x))) x.struck = true; if(gone.has(key(x))) x.deleted = true; if(ap.has(key(x))) x.appoint = ap.get(key(x)); }
+        const iss = new Set(old.people.filter(x=>x.issued).map(key));
+        for(const x of p.people){ if(iss.has(key(x))) x.issued = true; if(keep.has(key(x))) x.struck = true; if(gone.has(key(x))) x.deleted = true; if(ap.has(key(x))) x.appoint = ap.get(key(x)); }
       }
       for(const x of p.people) if(x.status && !/제출/.test(x.status)) x.struck = true;
       rosterPending[kind] = {fileName:file.name, people:p.people, guess:p.guess};
@@ -3818,6 +3859,8 @@ function renderRosterCard(kind){
     if(pend.guess && pend.guess!==kind) ms.append(h('div',{class:'m warn', text:`희망지 내용으로 보면 「${ROSTER_LABEL[pend.guess]}」 명부로 보입니다. 맞는 칸에 올렸는지 확인하세요.`}));
   } else {
     ms.append(h('div',{class:'m ok', text:`현재 탑재: ${cur.fileName} (${cur.loadedAt}) · ${people.length-deleted}명 · 미발령 ${struck}명` + (deleted ? ` · 삭제 ${deleted}명` : '')}));
+    if(kind==='in'){ const c = {ok:0, wait:0, no:0, del:0}; for(const p of cur.people){ if(p.deleted) continue; const sj = resolveSubject(p.subjRaw, p.target); if(sj) c[inStatus(p, sj)]++; }
+      ms.append(h('div',{class: c.wait ? 'm warn' : 'm ok', text:`발령 ${c.ok}명 · 대기 ${c.wait}명(가집계만, 결원 아님) · 미발령 ${c.no}명 — 다른 학교에 배치하면 자동으로 발령`})); }
     if(cur.needReload) ms.append(h('div',{class:'m warn', text:'(초) 표시 기준이 「초빙예정」으로 바뀌었습니다. 이 명부를 한 번 더 올려 주세요. 미발령 표시는 그대로 유지됩니다.'}));
   }
   ms.append(h('div',{class: sm.matched===people.length-deleted ? 'm ok' : 'm warn', text:`학교·교과 연결 ${sm.matched}/${people.length-deleted}명`}));
@@ -3846,7 +3889,10 @@ function renderRosterCard(kind){
     });
     const clr = h('button',{class:'btn sm', type:'button', text:'미발령 표시 모두 해제', disabled: !struck, onclick:()=>{ for(const p of cur.people) p.struck=false; commit(); }});
     const und = h('button',{class:'btn sm', type:'button', text:'삭제 모두 되돌리기', disabled: !deleted, onclick:()=>{ for(const p of cur.people) p.deleted=false; commit(); toast('삭제한 사람을 모두 되돌렸습니다.'); }});
-    act.append(del, h('span',{class:'spacer'}), und, clr);
+    let waitBtn = null;
+    if(kind==='in'){ const wl = cur.people.filter(p=>{ const sj = resolveSubject(p.subjRaw, p.target); return sj && inStatus(p, sj)==='wait'; });
+      waitBtn = h('button',{class:'btn sm', type:'button', text:`대기 ${wl.length}명 모두 미발령`, disabled: !wl.length, title:'배치를 마친 뒤 남은 대기자를 한꺼번에 미발령(줄긋기)으로', onclick:()=>{ for(const p of wl) p.struck = true; commit(); toast(`대기 ${wl.length}명을 미발령으로 바꿨습니다.`); }}); }
+    act.append(del, h('span',{class:'spacer'}), und, clr, waitBtn);
   }
   box.append(act);
 }
@@ -4308,7 +4354,7 @@ function genRows(sc){
           // 관외전출 명부에서 줄그은 사람이 인사발령 PDF로 타시도전출·진로전담 결원에 들어가 있으면 그쪽 행만 보임
           if(p.struck && p.appoint && p.appoint.st==='other' && pdfOut.has(p.name)) continue;
           const it = {lk:'R'+col.k+':'+p.name+'|'+(p.schoolRaw||''), type:lossType(col.k), name:p.name,
-                      to: col.k==='in' ? fullSchool(P.placedAt(p, sj)) : appointTo(p)};
+                      to: col.k==='in' ? (fullSchool(P.placedAt(p, sj)) || (p.issued ? '' : '(배치 전)')) : appointTo(p)};
           (p.struck ? R : L).push(it);
         }
         for(const en of cv.add||[]) L.push({lk:'E'+en.id, type:lossType(col.k), name:en.name,
