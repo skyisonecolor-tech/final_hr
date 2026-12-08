@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9aPFIrsbjPylxXLWR/KlVDxR096ZbxBDa/QSs69uyfk='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MCfMXYvRaM2bZaYz8jDMYxhqsaY7aF+fbKXODroJBHU='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; worker-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>인사 배치 · 발령 유인물</title>
@@ -1290,7 +1290,7 @@ async function downloadRosterTemplate(kind){
     ['· 교육청 업무관리시스템에서 내려받은 「전보내신자 현황 목록」 엑셀은 고치지 않고 그대로 올려도 됩니다. 이 양식은 직접 만들 때만 씁니다.'],
     ['· 필수 열: 교과, 기관(현 소속 학교 정식 이름, 예: 배곧고등학교), 성명. 열 이름으로 찾으므로 순서는 바뀌어도 됩니다.'],
     [kind==='in' ? '· 1~3희망지에는 학교 정식 이름(예: 시흥고등학교)을 씁니다. 배치 탭에서 지망 학교 버튼으로 바로 배치할 수 있습니다.' : '· 1~3희망지에는 교육지원청 이름(예: 경기도부천교육지원청)을 씁니다.'],
-    ['· 전보상태가 「제출」이 아니면(반려 등) 미발령으로 표시됩니다. 전보비고내용에 「초빙예정」이 있으면 관내내신자 이름 뒤에 (초)가 붙습니다.'],
+    ['· 전보상태가 「제출」이 아니면(반려 등) 미발령으로 표시됩니다. 전보비고내용에 「초빙예정」이 있으면 관내·청간 내신자 이름 뒤에 (초)가 붙습니다(두 명부에 모두 있으면 청간 쪽에만).'],
     ['· 개인번호·생년월일·주소 같은 열은 넣지 않아도 되며, 넣어도 웹앱은 저장하지 않습니다.']];
   try{
     const u8 = await writeXlsx([{name:'전보내신자현황목록', aoa:[head], cols:[6,12,14,12,8,20,22,10,22,22,22,10,30]}, {name:'작성 안내', aoa:guide, cols:[110]}]);
@@ -1302,7 +1302,7 @@ async function downloadRosterTemplate(kind){
 /* ── 작업 결과 전체 (점검 이상없음일 때) ── */
 function namesText(col, cv){
   const out = [];
-  if(col.kind==='roster') for(const p of cv.list) if(!p.struck && !(cv.waitSet && cv.waitSet.has(p))) out.push(p.name + (p.cho ? '(초)' : ''));
+  if(col.kind==='roster') for(const p of cv.list) if(!p.struck && !(cv.waitSet && cv.waitSet.has(p))) out.push(p.name + (choOf(p) ? '(초)' : ''));
   if(cv.add) for(const en of cv.add){ const t = entryTag(col, en); out.push(en.name + (t ? `(${t})` : '')); }
   return out.join(', ');
 }
@@ -1368,7 +1368,7 @@ function buildResultSheets(){
       let dest = '';
       if(kind==='in' && sj && !p.deleted && !p.struck) dest = placedAt(p, sj) || (p.issued ? '(배치 없이 발령)' : '(배치 전)');
       if(kind==='out' && p.appoint) dest = appointText(p.appoint);
-      pa.push([kind==='in'?'관내내신':'관외(청간)전출', p.subjRaw, sj || '(연결 안 됨)', sc || p.schoolRaw, p.name, p.kind||'', st, dest, ...(p.hopes||['','','']).slice(0,3), [p.cho?'초빙예정':'', p.to?'TO감':''].filter(Boolean).join(', ')]);
+      pa.push([kind==='in'?'관내내신':'관외(청간)전출', p.subjRaw, sj || '(연결 안 됨)', sc || p.schoolRaw, p.name, p.kind||'', st, dest, ...(p.hopes||['','','']).slice(0,3), [choOf(p)?'초빙예정':'', p.to?'TO감':''].filter(Boolean).join(', ')]);
     }
   }
   sheets.push({name:'명부 대조', aoa:pa, cols:[12,10,10,14,8,16,7,26,20,20,20,12]});
@@ -2055,7 +2055,7 @@ function placeTo(p, sj, target, rank, from){
   unplace(p, sj);
   if(cur===target){ commit(); toast(`${p.name} 배치를 취소했습니다.`); return; }
   const list = getEntries(sj, target, 'gLocal').slice();
-  list.push({id:uid(), name:p.name, cat: p.cho ? '초빙' : '', pid:p.id, from, rank});
+  list.push({id:uid(), name:p.name, cat: choOf(p) ? '초빙' : '', pid:p.id, from, rank});
   setEntries(sj, target, 'gLocal', list);
   commit();
   toast(cur ? `${p.name}: ${cur} → ${target}(${rank}지망)으로 옮겼습니다.` : `${p.name}을(를) ${target} 충원 「관내내신」에 넣었습니다 (${rank}지망).`);
@@ -2287,9 +2287,19 @@ function shownSchools(){
 /* ════════════════════ 전체 배치 현황 — 본문 ════════════════════ */
 const MAX_CHIPS = 5;          // 한 칸에 한 줄로 보여 줄 최대 인원
 function chipEm(name, tag){ return 0.88*([...name].length + 0.55) + (tag ? 0.88*0.86*2.3 : 0) + 0.22; }
+/* (초) 초빙예정: 관내·청간 명부 모두 전보비고의 「초빙예정」으로 표시.
+   같은 사람(성명+소속)이 두 명부에 모두 있고 둘 다 초빙예정이면(동시내신) 청간 쪽에만 표시 */
+let choMemo = {inP:null, outP:null, inSet:null, outCho:null};
+function choKey(p){ return p.name+'|'+String(p.schoolRaw||'').replace(/\s+/g,''); }
+function choOf(p){
+  if(!p || !p.cho) return false;
+  const inP = state.rosters.in ? state.rosters.in.people : null, outP = state.rosters.out ? state.rosters.out.people : null;
+  if(choMemo.inP!==inP || choMemo.outP!==outP) choMemo = {inP, outP, inSet:new Set(inP||[]), outCho:new Set((outP||[]).filter(x=>x.cho && !x.deleted).map(choKey))};
+  return !(choMemo.inSet.has(p) && choMemo.outCho.has(choKey(p)));
+}
 function cellChips(col, cv){
   const out = [];
-  if(col.kind==='roster') for(const p of cv.list) out.push({name:p.name, tag:p.cho?'초':''});
+  if(col.kind==='roster') for(const p of cv.list) out.push({name:p.name, tag:choOf(p)?'초':''});
   if(cv.add) for(const en of cv.add) out.push({name:en.name, tag:entryTag(col, en)});
   return out;
 }
@@ -2466,13 +2476,13 @@ function entCell(sj, school, col, cv){
     let shown = 0;
     if(col.kind==='roster'){
       for(const p of cv.list){
-        names.push(p.name + (p.cho?'(초)':'') + (p.struck?' [미발령]':''));
+        names.push(p.name + (choOf(p)?'(초)':'') + (p.struck?' [미발령]':''));
         if(shown>=MAX_CHIPS) continue; shown++;
         const at = col.k==='in' ? placedAt(p, sj) : null;
         const ist = col.k==='in' ? inStatus(p, sj) : '';
         td.append(h('span',{class:'chip'+(col.k==='out'?' out':'')+(p.struck?' struck':'')+(at?' placed':'')+(ist==='wait'?' wait':'')+(ist==='ok'&&!at?' issued':''), title:(ist?`[${IN_ST_LABEL[ist]}] `:'')+(at?`배치: ${at}\n`:'')+personTip(p, col.k),
           onclick:e=>{ e.stopPropagation(); p.struck = !p.struck; afterStatusChange(p, sj); commit(); }},
-          maskName(p.name), p.cho ? h('span',{class:'t', text:'(초)'}) : null));
+          maskName(p.name), choOf(p) ? h('span',{class:'t', text:'(초)'}) : null));
       }
     }
     for(const en of cv.add){
@@ -2610,7 +2620,7 @@ function renderPop(focusAdd){
         cb.addEventListener('change', ()=>{ p.struck = !cb.checked; afterStatusChange(p, sj); afterEdit(false); });
         const at = k==='in' ? placedAt(p, sj) : null;
         body.append(h('div',{class:'pop-person'+(p.struck?' struck':'')+(k==='in'?' st-'+inStatus(p, sj):''), title:personTip(p, k)},
-          h('label',{class:'pp-main'}, k==='in' ? null : cb, h('span',{class:'nm'}, p.name, p.cho ? '(초)' : '')),
+          h('label',{class:'pp-main'}, k==='in' ? null : cb, h('span',{class:'nm'}, p.name, choOf(p) ? '(초)' : '')),
           k==='in' ? inSeg(p, sj, at, ()=>afterEdit(false)) : null,
           h('span',{class:'meta', text: k==='in' ? (p.kind||'') : [p.kind, p.hopes && p.hopes[0] ? '1희망 '+p.hopes[0] : ''].filter(Boolean).join(' · ')}),
           h('button',{type:'button', class:'del', text:'삭제', title:'이 사람을 명부에서 뺍니다 (아래에서 되돌릴 수 있음)',
@@ -2637,7 +2647,7 @@ function renderPop(focusAdd){
       if(dels.length){
         body.append(h('div',{class:'pop-sec', text:`삭제한 사람 ${dels.length}명 (인원·계산에서 제외)`}));
         for(const p of dels) body.append(h('div',{class:'pop-person removed'},
-          h('span',{class:'nm'}, p.name, p.cho ? '(초)' : ''),
+          h('span',{class:'nm'}, p.name, choOf(p) ? '(초)' : ''),
           h('span',{class:'meta', text:p.kind||''}),
           h('button',{type:'button', class:'btn sm', text:'되돌리기', onclick:()=>{ p.deleted = false; afterEdit(false); }})));
       }
@@ -3790,7 +3800,7 @@ function parseRoster(book, kind){
     people.push({
       id: Math.random().toString(36).slice(2,10)+r,
       name, subjRaw:g(row,col.subj), schoolRaw:g(row,col.school), kind:g(row,col.kind), target:g(row,col.target),
-      to: /해당/.test(g(row,col.to)), status:g(row,col.status), hopes, cho: kind==='in' && /초빙\s*예정/.test(g(row,col.bigo)), struck:false
+      to: /해당/.test(g(row,col.to)), status:g(row,col.status), hopes, cho: /초빙\s*예정/.test(g(row,col.bigo)), struck:false
     });
   }
   const guess = hopeAny ? (hopeOffice/hopeAny > .5 ? 'out' : 'in') : null;
@@ -3863,6 +3873,7 @@ function renderRosterCard(kind){
     ms.append(h('div',{class:'m ok', text:`현재 탑재: ${cur.fileName} (${cur.loadedAt}) · ${people.length-deleted}명 · 미발령 ${struck}명` + (deleted ? ` · 삭제 ${deleted}명` : '')}));
     if(kind==='in'){ const c = {ok:0, wait:0, no:0, del:0}; for(const p of cur.people){ if(p.deleted) continue; const sj = resolveSubject(p.subjRaw, p.target); if(sj) c[inStatus(p, sj)]++; }
       ms.append(h('div',{class: c.wait ? 'm warn' : 'm ok', text:`발령 ${c.ok}명 · 대기 ${c.wait}명(가집계만, 결원 아님) · 미발령 ${c.no}명 — 다른 학교에 배치하면 자동으로 발령`})); }
+    if(kind==='out' && !cur.choV) ms.append(h('div',{class:'m warn', text:'청간 명부도 전보비고의 「초빙예정」을 읽어 이름 옆에 (초)를 붙이도록 바뀌었습니다. 이 명부를 한 번 더 올려 주세요. 미발령·삭제 표시는 그대로 유지됩니다.'}));
     if(cur.needReload) ms.append(h('div',{class:'m warn', text:'(초) 표시 기준이 「초빙예정」으로 바뀌었습니다. 이 명부를 한 번 더 올려 주세요. 미발령 표시는 그대로 유지됩니다.'}));
   }
   ms.append(h('div',{class: sm.matched===people.length-deleted ? 'm ok' : 'm warn', text:`학교·교과 연결 ${sm.matched}/${people.length-deleted}명`}));
@@ -3878,7 +3889,7 @@ function renderRosterCard(kind){
   if(pend){
     act.append(h('button',{class:'btn', type:'button', text:'취소', onclick:()=>{ rosterPending[kind]=null; $(kind==='in'?'rosterInInput':'rosterOutInput').value=''; renderRosterCard(kind); }}),
       h('button',{class:'btn primary', type:'button', text: cur ? '기존 명부를 이 파일로 교체' : '이 명부로 적용', onclick:()=>{
-        state.rosters[kind] = {fileName:pend.fileName, loadedAt:nowStamp(), people:pend.people};
+        state.rosters[kind] = {fileName:pend.fileName, loadedAt:nowStamp(), people:pend.people, choV:2};
         rosterPending[kind]=null; $(kind==='in'?'rosterInInput':'rosterOutInput').value='';
         commit(); toast(`${ROSTER_LABEL[kind]} 명부를 적용했습니다.`);
       }}));
